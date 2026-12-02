@@ -17,7 +17,7 @@ DB_PATH = os.path.join(DB_DIR, "users.db")
 def get_connection():
     """Get database connection with row factory."""
     os.makedirs(DB_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -38,38 +38,40 @@ def verify_password(stored_hash: str, salt: str, provided_password: str) -> bool
 def init_db():
     """Initialize users table and insert demo user if not present."""
     conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            full_name TEXT NOT NULL,
-            email TEXT UNIQUE NOT NULL,
-            organization TEXT NOT NULL,
-            role TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.commit()
-    
-    # Check if demo account exists
-    cursor.execute("SELECT id FROM users WHERE email = ?", ("demo@churnguard.ai",))
-    if not cursor.fetchone():
-        demo_hash, demo_salt = hash_password("Admin@123")
+    try:
+        cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO users (full_name, email, organization, role, password_hash, salt)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            "Alex Morgan",
-            "demo@churnguard.ai",
-            "Global Telecom Enterprise",
-            "Lead Retention Strategist",
-            demo_hash,
-            demo_salt
-        ))
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                full_name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                organization TEXT NOT NULL,
+                role TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.commit()
-    conn.close()
+        
+        # Check if demo account exists; use INSERT OR IGNORE to prevent race conditions
+        cursor.execute("SELECT id FROM users WHERE email = ?", ("demo@churnguard.ai",))
+        if not cursor.fetchone():
+            demo_hash, demo_salt = hash_password("Admin@123")
+            cursor.execute("""
+                INSERT OR IGNORE INTO users (full_name, email, organization, role, password_hash, salt)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                "Alex Morgan",
+                "demo@churnguard.ai",
+                "Global Telecom Enterprise",
+                "Lead Retention Strategist",
+                demo_hash,
+                demo_salt
+            ))
+            conn.commit()
+    finally:
+        conn.close()
 
 def is_valid_email(email: str) -> bool:
     """Validate email format."""

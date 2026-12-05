@@ -1,6 +1,6 @@
 """
-Customer Analytics View for ChurnGuard AI
-Author: ChurnGuard AI Team
+Customer Analytics View for ChurnGuardAI
+Author: ChurnGuardAI Team
 Description:
     Exploratory Data Analysis (EDA) platform featuring interactive Plotly charts,
     multivariate cross-tabulations, dynamic dataset filtering, and

@@ -1,6 +1,6 @@
 """
-Customer Churn Prediction View for ChurnGuard AI
-Author: ChurnGuard AI Team
+Customer Churn Prediction View for ChurnGuardAI
+Author: ChurnGuardAI Team
 Description:
     Interactive prediction workspace with grouped inputs (Profile, Services, Billing),
     instant demo profile presets, probability gauge meter, risk tier classification

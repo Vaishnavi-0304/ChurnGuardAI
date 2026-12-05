@@ -1,7 +1,7 @@
 """
-ChurnGuard AI — Futuristic Landing & Authentication View
+ChurnGuardAI — Futuristic Landing & Authentication View
 
-Keeps the existing SQLite-backed authentication functions while refreshing
+Keeps the persistent database-backed authentication functions while presenting
 the unauthenticated landing page with a dark neon-purple visual style.
 """
 
@@ -19,7 +19,12 @@ SRC_DIR = os.path.join(
 if SRC_DIR not in sys.path:
     sys.path.append(SRC_DIR)
 
-from auth import authenticate_user, register_user
+from auth import (
+    REMEMBER_MAX_AGE_SECONDS,
+    authenticate_user,
+    create_remember_token,
+    register_user,
+)
 from components.ui import render_footer, apply_custom_css
 
 
@@ -40,10 +45,10 @@ def _render_visual_panel():
         """
         <div class="cg-landing-visual">
             <div class="cg-landing-brand">
-                <div class="cg-brand-mark">✦</div>
+                <div class="cg-brand-mark">🛡️</div>
                 <div>
-                    <div class="cg-brand-name">ChurnGuard<span> AI</span></div>
-                    <div class="cg-brand-caption">CUSTOMER INTELLIGENCE</div>
+                    <div class="cg-brand-name">ChurnGuard<span>AI</span></div>
+                    <div class="cg-brand-caption">CUSTOMER CHURN PREDICTION</div>
                 </div>
             </div>
 
@@ -124,20 +129,48 @@ def _render_auth_panel():
     _render_html(
         """
         <div class="cg-auth-heading">
-            <div class="cg-auth-kicker">YOUR WORKSPACE AWAITS</div>
+            <div class="cg-auth-kicker">CHURNGUARDAI · CUSTOMER CHURN PREDICTION</div>
             <h2>Welcome back<span>.</span></h2>
-            <p>Sign in to your account or create a workspace to get started.</p>
+            <p>Sign in to your ChurnGuardAI account or create a workspace to get started.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    tab_login, tab_register = st.tabs(["Sign In", "Create Account"])
+    if "auth_tab" not in st.session_state:
+        st.session_state["auth_tab"] = "Sign In"
 
-    with tab_login:
+    active_tab = st.session_state["auth_tab"]
+    tab_c1, tab_c2 = st.columns(2, gap="small")
+    with tab_c1:
+        if st.button(
+            "Sign In",
+            key="auth_tab_signin_btn",
+            use_container_width=True,
+            type="primary" if active_tab == "Sign In" else "secondary",
+        ):
+            st.session_state["auth_tab"] = "Sign In"
+            st.rerun()
+    with tab_c2:
+        if st.button(
+            "Create Account",
+            key="auth_tab_register_btn",
+            use_container_width=True,
+            type="primary" if active_tab == "Create Account" else "secondary",
+        ):
+            st.session_state["auth_tab"] = "Create Account"
+            st.rerun()
+
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+    if active_tab == "Sign In":
+        reg_msg = st.session_state.pop("registration_success_msg", None)
+        if reg_msg:
+            st.success(reg_msg)
+
         with st.form("cg_login_form", clear_on_submit=False):
             login_email = st.text_input(
-                "Work Email",
+                "Email Address",
                 placeholder="name@company.com",
                 key="in_login_email",
             )
@@ -147,14 +180,20 @@ def _render_auth_panel():
                 placeholder="Enter your password",
                 key="in_login_pwd",
             )
+            remember_me = st.checkbox(
+                "Remember me",
+                value=False,
+                key="in_login_remember",
+                help="Keep your workspace signed in securely on this browser for 30 days.",
+            )
             login_submit = st.form_submit_button(
-                "Sign in to ChurnGuard  →",
+                "Sign in to ChurnGuardAI  →",
                 use_container_width=True,
             )
 
         if login_submit:
             if not login_email.strip() or not login_pwd:
-                st.error("Please enter both email and password.")
+                st.error("Please enter both email address and password.")
             else:
                 user, msg = authenticate_user(
                     login_email.strip(),
@@ -164,6 +203,18 @@ def _render_auth_panel():
                     st.session_state["authenticated"] = True
                     st.session_state["user"] = user
                     st.session_state["current_page"] = "Dashboard"
+                    st.session_state.pop("skip_auto_login", None)
+                    if remember_me:
+                        signed_token = create_remember_token(user["id"])
+                        st.session_state["active_remember_token"] = signed_token
+                        st.session_state["pending_cookie_action"] = (
+                            "set",
+                            signed_token,
+                            REMEMBER_MAX_AGE_SECONDS,
+                        )
+                    else:
+                        st.session_state.pop("active_remember_token", None)
+                        st.session_state["pending_cookie_action"] = ("clear", "", 0)
                     st.success("Sign in successful. Opening your workspace...")
                     st.rerun()
                 else:
@@ -174,45 +225,36 @@ def _render_auth_panel():
             <div class="cg-auth-note">
                 Protected workspace access
                 <span>·</span>
-                Customer intelligence dashboard
+                ChurnGuardAI · Customer Churn Prediction
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    with tab_register:
-        with st.form("cg_register_form", clear_on_submit=False):
-            reg_name = st.text_input(
-                "Full Name",
-                placeholder="e.g. Sarah Connor",
-                key="reg_name",
+    else:
+        reg_nonce = st.session_state.get("reg_form_nonce", 0)
+        with st.form(f"cg_register_form_{reg_nonce}", clear_on_submit=False):
+            reg_username = st.text_input(
+                "Username",
+                placeholder="e.g. Sarah Connor or sarah_01",
+                key=f"reg_username_{reg_nonce}",
             )
             reg_email = st.text_input(
-                "Work Email",
+                "Email Address",
                 placeholder="name@company.com",
-                key="reg_email",
-            )
-            reg_org = st.text_input(
-                "Organization",
-                placeholder="e.g. Metro Telecom",
-                key="reg_org",
-            )
-            reg_role = st.text_input(
-                "Role",
-                placeholder="e.g. Retention Manager",
-                key="reg_role",
+                key=f"reg_email_{reg_nonce}",
             )
             reg_p1 = st.text_input(
                 "Password",
                 type="password",
-                placeholder="Create a password",
-                key="reg_p1",
+                placeholder="Min 6 chars, letter, number & special character",
+                key=f"reg_p1_{reg_nonce}",
             )
             reg_p2 = st.text_input(
                 "Confirm Password",
                 type="password",
                 placeholder="Re-enter your password",
-                key="reg_p2",
+                key=f"reg_p2_{reg_nonce}",
             )
 
             register_submit = st.form_submit_button(
@@ -222,17 +264,31 @@ def _render_auth_panel():
 
         if register_submit:
             success, msg = register_user(
-                reg_name.strip(),
-                reg_email.strip(),
-                reg_org.strip(),
-                reg_role.strip(),
+                reg_username,
+                reg_email,
                 reg_p1,
                 reg_p2,
             )
             if success:
-                st.success(msg)
+                st.session_state["authenticated"] = False
+                st.session_state["user"] = None
+                st.session_state["reg_form_nonce"] = reg_nonce + 1
+                st.session_state["auth_tab"] = "Sign In"
+                st.session_state["registration_success_msg"] = msg
+                st.rerun()
             else:
                 st.error(msg)
+
+        st.markdown(
+            """
+            <div class="cg-auth-note">
+                Protected workspace access
+                <span>·</span>
+                ChurnGuardAI · Customer Churn Prediction
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 def render_landing_page():
@@ -274,9 +330,10 @@ def render_landing_page():
             justify-content: center;
             width: 42px;
             height: 42px;
+            flex-shrink: 0;
             border-radius: 13px;
             color: white;
-            font-size: 25px;
+            font-size: 21px;
             background: linear-gradient(135deg, #9B38FF, #34DFFF);
             box-shadow: 0 0 25px rgba(139, 46, 255, .35);
         }
@@ -537,6 +594,27 @@ def render_landing_page():
         button[data-baseweb="tab"][aria-selected="true"] {
             color: #F7F4FF;
             border-bottom-color: #42E2FF;
+        }
+
+        button[kind="secondary"] {
+            background: rgba(15, 10, 42, 0.72) !important;
+            border: 1px solid rgba(155, 109, 255, .20) !important;
+            color: #AFA6CE !important;
+            box-shadow: none !important;
+            font-weight: 650 !important;
+        }
+
+        button[kind="secondary"]:hover {
+            border-color: rgba(66, 226, 255, .45) !important;
+            color: #F7F4FF !important;
+            background: rgba(25, 16, 62, 0.85) !important;
+        }
+
+        button[kind="primary"] {
+            background: linear-gradient(115deg, rgba(139, 46, 255, 0.36), rgba(54, 228, 255, 0.14)) !important;
+            border: 1px solid rgba(66, 226, 255, .45) !important;
+            color: #F7F4FF !important;
+            font-weight: 750 !important;
         }
 
         div[data-testid="stForm"] {

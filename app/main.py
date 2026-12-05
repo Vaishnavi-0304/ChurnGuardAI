@@ -1,18 +1,20 @@
 """
-Main Streamlit Application Controller for ChurnGuard AI
-Author: ChurnGuard AI Team
+Main Streamlit Application Controller for ChurnGuardAI
+Author: ChurnGuardAI Team
 Description:
     Core entrypoint managing global session state, authenticated routing,
     dark SaaS styling, sidebar navigation, and modular page orchestration.
 """
 
 import streamlit as st
+import streamlit.components.v1 as components
+import json
 import sys
 import os
 
 # Set page configuration FIRST before any other streamlit commands
 st.set_page_config(
-    page_title="ChurnGuard | Customer Intelligence Platform",
+    page_title="ChurnGuardAI | CUSTOMER CHURN PREDICTION",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -26,21 +28,75 @@ for path in [BASE_DIR, SRC_DIR, APP_DIR]:
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from auth import init_db, authenticate_user
+from auth import (
+    REMEMBER_COOKIE_NAME,
+    init_db,
+    revoke_remember_token,
+    verify_remember_token,
+)
 from components.ui import apply_custom_css, render_brand_header
 from pages.landing import render_landing_page
 from pages.dashboard import render_dashboard_page
 from pages.analytics import render_analytics_page
 from pages.prediction import render_prediction_page
 from pages.retention import render_retention_page
-from pages.ml_insights import render_ml_insights_page
+from pages.chatbot import render_chatbot_page
 from pages.profile import render_profile_page
 
-# Initialize SQLite database on startup
+# Initialize database on startup (with safe migrations)
 init_db()
 
 # Apply global dark SaaS CSS
 apply_custom_css()
+
+
+def _read_remember_cookie() -> str:
+    """Safely read the Remember Me cookie from Streamlit request context."""
+    try:
+        ctx = getattr(st, "context", None)
+        if ctx is not None and hasattr(ctx, "cookies"):
+            return ctx.cookies.get(REMEMBER_COOKIE_NAME, "") or ""
+    except Exception:
+        pass
+    return ""
+
+
+def _apply_pending_cookie_action():
+    """Execute any queued browser cookie set/clear operation without storing raw passwords."""
+    action = st.session_state.pop("pending_cookie_action", None)
+    if not action:
+        return
+    mode, value, max_age = action
+    if mode == "set" and value:
+        safe_val = json.dumps(value)
+        js = f"""
+        <script>
+        (function() {{
+            try {{
+                var isHttps = window.parent.location.protocol === 'https:';
+                var cookieStr = "{REMEMBER_COOKIE_NAME}=" + encodeURIComponent({safe_val})
+                    + "; path=/; max-age={int(max_age)}; SameSite=Lax"
+                    + (isHttps ? "; Secure" : "");
+                window.parent.document.cookie = cookieStr;
+            }} catch (e) {{}}
+        }})();
+        </script>
+        """
+    else:
+        js = f"""
+        <script>
+        (function() {{
+            try {{
+                var isHttps = window.parent.location.protocol === 'https:';
+                var cookieStr = "{REMEMBER_COOKIE_NAME}=; path=/; max-age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax"
+                    + (isHttps ? "; Secure" : "");
+                window.parent.document.cookie = cookieStr;
+            }} catch (e) {{}}
+        }})();
+        </script>
+        """
+    components.html(js, height=0, width=0)
+
 
 # Initialize session state variables
 if "authenticated" not in st.session_state:
@@ -49,6 +105,20 @@ if "user" not in st.session_state:
     st.session_state["user"] = None
 if "current_page" not in st.session_state:
     st.session_state["current_page"] = "Dashboard"
+
+# Attempt secure Remember Me restoration when session is unauthenticated
+if not st.session_state["authenticated"] and not st.session_state.get("skip_auto_login", False):
+    remember_cookie = _read_remember_cookie()
+    if remember_cookie:
+        remembered_user = verify_remember_token(remember_cookie)
+        if remembered_user:
+            st.session_state["authenticated"] = True
+            st.session_state["user"] = remembered_user
+            st.session_state["active_remember_token"] = remember_cookie
+        else:
+            st.session_state["pending_cookie_action"] = ("clear", "", 0)
+
+_apply_pending_cookie_action()
 
 # ----------------------------------------------------
 # STRICT GATE: Unauthenticated Users CANNOT Access App Pages
@@ -83,7 +153,7 @@ else:
             "Customer Analytics": "📈 Customer Analytics",
             "Predict Churn": "🔮 Predict Churn",
             "Retention Insights": "💡 Retention Insights",
-            "ML Insights": "🧠 ML Insights",
+            "GuardIQ": "✨ GuardIQ",
             "Profile": "👤 Profile"
         }
         
@@ -118,9 +188,18 @@ else:
         """, unsafe_allow_html=True)
         
         if st.button("Sign Out", use_container_width=True, key="sidebar_logout_btn"):
+            cookie_to_revoke = _read_remember_cookie() or st.session_state.pop("active_remember_token", "")
+            if cookie_to_revoke:
+                revoke_remember_token(cookie_to_revoke)
+            st.session_state.pop("active_remember_token", None)
+            for key in list(st.session_state.keys()):
+                if key.startswith("guardiq_"):
+                    st.session_state.pop(key, None)
             st.session_state["authenticated"] = False
             st.session_state["user"] = None
             st.session_state["current_page"] = "Dashboard"
+            st.session_state["skip_auto_login"] = True
+            st.session_state["pending_cookie_action"] = ("clear", "", 0)
             st.rerun()
 
     # Route page dispatch (Dashboard loads by default on sign in)
@@ -134,8 +213,8 @@ else:
         render_prediction_page()
     elif active_page == "Retention Insights":
         render_retention_page()
-    elif active_page == "ML Insights":
-        render_ml_insights_page()
+    elif active_page == "GuardIQ":
+        render_chatbot_page()
     elif active_page == "Profile":
         render_profile_page()
     else:

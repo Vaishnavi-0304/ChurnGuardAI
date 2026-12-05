@@ -1,6 +1,6 @@
 """
-Retention Insights and Business Strategy View for ChurnGuard AI
-Author: ChurnGuard AI Team
+Retention Insights and Business Strategy View for ChurnGuardAI
+Author: ChurnGuardAI Team
 Description:
     Translates empirical ML models and behavioral drivers into executive retention playbooks,
     risk-tiered mitigation matrices, and an interactive Financial ROI calculator.

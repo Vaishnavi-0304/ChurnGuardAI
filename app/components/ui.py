@@ -1,6 +1,6 @@
 """
-UI Component Helpers for ChurnGuard AI
-Author: ChurnGuard AI Team
+UI Component Helpers for ChurnGuardAI
+Author: ChurnGuardAI Team
 Description:
     Reusable UI building blocks for cards, KPI metrics, Plotly charts,
     risk gauges, headers, and navigation elements.
@@ -34,16 +34,16 @@ def render_brand_header():
         <div class="brand-header">
             <div class="brand-logo">🛡️</div>
             <div class="brand-text">
-                <h2>ChurnGuard</h2>
-                <p>Customer Intelligence Platform</p>
+                <h2>ChurnGuardAI</h2>
+                <p>CUSTOMER CHURN PREDICTION</p>
             </div>
         </div>
     """, unsafe_allow_html=True)
 
 def render_page_header(title: str, subtitle: str):
-    """Renders styled page title and subtitle."""
+    """Renders styled page title and subtitle inside a contained header card."""
     st.markdown(f"""
-        <div>
+        <div class="page-header-container">
             <div class="page-title">{title}</div>
             <div class="page-subtitle">{subtitle}</div>
         </div>
@@ -105,7 +105,7 @@ def render_footer():
     """Renders standard application footer."""
     st.markdown("""
         <div class="footer-container">
-            <p><strong>ChurnGuard</strong> • Customer Intelligence & Churn Prediction System</p>
+            <p><strong>ChurnGuardAI</strong> • CUSTOMER CHURN PREDICTION</p>
             <p>Built with Python, Scikit-learn, XGBoost, Pandas, Plotly & Streamlit • Powered by Real-World IBM Telco Dataset</p>
         </div>
     """, unsafe_allow_html=True)

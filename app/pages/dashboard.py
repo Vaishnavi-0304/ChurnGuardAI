@@ -1,5 +1,5 @@
 """
-Executive Dashboard for ChurnGuard AI
+Executive Dashboard for ChurnGuardAI
 -------------------------------------
 Displays:
 - Customer KPIs

@@ -30,17 +30,24 @@ REMEMBER_MAX_AGE_SECONDS = REMEMBER_DAYS * 24 * 60 * 60
 
 
 def _get_config_value(key: str, default: str = None):
-    """Read configuration from environment variables first, then Streamlit secrets."""
+    """Read configuration from environment variables first, then Streamlit secrets (top-level or nested)."""
     env_val = os.environ.get(key)
     if env_val is not None and str(env_val).strip() != "":
         return str(env_val).strip()
 
     try:
         import streamlit as st
-        if hasattr(st, "secrets") and key in st.secrets:
-            val = st.secrets[key]
-            if val is not None and str(val).strip() != "":
-                return str(val).strip()
+        if hasattr(st, "secrets"):
+            key_lower = key.lower()
+            for k, v in st.secrets.items():
+                if str(k).lower() == key_lower and not hasattr(v, "items"):
+                    if v is not None and str(v).strip() != "":
+                        return str(v).strip()
+            for _, v in st.secrets.items():
+                if hasattr(v, "items"):
+                    for nk, nv in v.items():
+                        if str(nk).lower() == key_lower and nv is not None and str(nv).strip() != "":
+                            return str(nv).strip()
     except Exception:
         pass
 

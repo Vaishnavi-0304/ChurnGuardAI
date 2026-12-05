@@ -111,6 +111,30 @@ def _clean_secret_value(raw: Optional[str]) -> str:
     return val
 
 
+def _lookup_in_mapping(mapping, key: str) -> str:
+    """Search a dict-like or Streamlit Secrets mapping (top-level and nested sections, case-insensitive)."""
+    if mapping is None:
+        return ""
+    key_lower = key.lower()
+    try:
+        items = list(mapping.items())
+    except Exception:
+        return ""
+
+    for k, v in items:
+        if str(k).lower() == key_lower and not hasattr(v, "items"):
+            cleaned = _clean_secret_value(v)
+            if cleaned:
+                return cleaned
+
+    for _, v in items:
+        if hasattr(v, "items"):
+            nested = _lookup_in_mapping(v, key)
+            if nested:
+                return nested
+    return ""
+
+
 def _read_secret_or_env(key: str) -> str:
     """Safely read a config value from environment variables, .env file, or Streamlit secrets."""
     val = _clean_secret_value(os.environ.get(key))
@@ -128,11 +152,10 @@ def _read_secret_or_env(key: str) -> str:
 
     try:
         import streamlit as st
-        if hasattr(st, "runtime") and st.runtime.exists():
-            if key in st.secrets:
-                sval = _clean_secret_value(st.secrets[key])
-                if sval:
-                    return sval
+        if hasattr(st, "secrets"):
+            sval = _lookup_in_mapping(st.secrets, key)
+            if sval:
+                return sval
     except Exception:
         pass
     return ""

@@ -15,7 +15,10 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 from urllib.parse import unquote
+
+_INIT_DB_LOCK = threading.Lock()
 
 DB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "database")
 DB_PATH = os.path.join(DB_DIR, "users.db")
@@ -199,14 +202,21 @@ def _migrate_users_table(conn, backend: str):
         )
         columns = {row["column_name"] for row in cur.fetchall()}
         if "username" not in columns:
-            _execute(conn, "ALTER TABLE users ADD COLUMN username TEXT", backend=backend)
-            conn.commit()
+            try:
+                _execute(conn, "ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT", backend=backend)
+                conn.commit()
+            except Exception:
+                conn.rollback()
     else:
         cur = _execute(conn, "PRAGMA table_info(users)", backend=backend)
         columns = {row["name"] for row in cur.fetchall()}
         if "username" not in columns:
-            _execute(conn, "ALTER TABLE users ADD COLUMN username TEXT", backend=backend)
-            conn.commit()
+            try:
+                _execute(conn, "ALTER TABLE users ADD COLUMN username TEXT", backend=backend)
+                conn.commit()
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     # Backfill usernames for any pre-existing accounts safely
     cur_taken = _execute(
@@ -250,118 +260,134 @@ def _migrate_users_table(conn, backend: str):
 
 def init_db():
     """Initialize users & auth_sessions tables, run safe migrations, and ensure demo user exists."""
-    backend = get_db_backend()
-    conn = get_connection()
-    try:
-        if backend == "postgresql":
-            _execute(
-                conn,
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id SERIAL PRIMARY KEY,
-                    username TEXT,
-                    full_name TEXT NOT NULL,
-                    email TEXT UNIQUE NOT NULL,
-                    organization TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    salt TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    with _INIT_DB_LOCK:
+        backend = get_db_backend()
+        conn = get_connection()
+        try:
+            if backend == "postgresql":
+                _execute(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        id SERIAL PRIMARY KEY,
+                        username TEXT,
+                        full_name TEXT NOT NULL,
+                        email TEXT UNIQUE NOT NULL,
+                        organization TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        salt TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """,
+                    backend=backend,
                 )
-                """,
-                backend=backend,
-            )
-            _execute(
-                conn,
-                """
-                CREATE TABLE IF NOT EXISTS auth_sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    expires_at TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                _execute(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS auth_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        expires_at TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """,
+                    backend=backend,
                 )
-                """,
-                backend=backend,
-            )
-        else:
-            _execute(conn, "PRAGMA journal_mode = WAL", backend=backend)
-            _execute(
-                conn,
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    username TEXT,
-                    full_name TEXT NOT NULL,
-                    email TEXT UNIQUE NOT NULL,
-                    organization TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    salt TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            else:
+                _execute(conn, "PRAGMA journal_mode = WAL", backend=backend)
+                _execute(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username TEXT,
+                        full_name TEXT NOT NULL,
+                        email TEXT UNIQUE NOT NULL,
+                        organization TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        salt TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """,
+                    backend=backend,
                 )
-                """,
-                backend=backend,
-            )
-            _execute(
-                conn,
-                """
-                CREATE TABLE IF NOT EXISTS auth_sessions (
-                    token_hash TEXT PRIMARY KEY,
-                    user_id INTEGER NOT NULL,
-                    expires_at TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                _execute(
+                    conn,
+                    """
+                    CREATE TABLE IF NOT EXISTS auth_sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL,
+                        expires_at TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                    )
+                    """,
+                    backend=backend,
                 )
-                """,
-                backend=backend,
-            )
-        conn.commit()
-
-        _migrate_users_table(conn, backend)
-
-        # Prune expired remember-me tokens
-        now_iso = datetime.now(timezone.utc).isoformat()
-        _execute(conn, "DELETE FROM auth_sessions WHERE expires_at <= ?", (now_iso,), backend=backend)
-        conn.commit()
-
-        # Preserve any existing demo account; only seed if absent
-        cur = _execute(
-            conn,
-            "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
-            ("demo@churnguard.ai",),
-            backend=backend,
-        )
-        if not cur.fetchone():
-            demo_hash, demo_salt = hash_password("Admin@123")
-            demo_username = "demo"
-            cur_u = _execute(
-                conn,
-                "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
-                (demo_username,),
-                backend=backend,
-            )
-            if cur_u.fetchone():
-                demo_username = "demo_admin"
-            _execute(
-                conn,
-                """
-                INSERT INTO users (username, full_name, email, organization, role, password_hash, salt)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    demo_username,
-                    "Alex Morgan",
-                    "demo@churnguard.ai",
-                    "Global Telecom Enterprise",
-                    "Lead Retention Strategist",
-                    demo_hash,
-                    demo_salt,
-                ),
-                backend=backend,
-            )
             conn.commit()
-    finally:
-        conn.close()
+
+            _migrate_users_table(conn, backend)
+
+            # Prune expired remember-me tokens
+            now_iso = datetime.now(timezone.utc).isoformat()
+            _execute(conn, "DELETE FROM auth_sessions WHERE expires_at <= ?", (now_iso,), backend=backend)
+            conn.commit()
+
+            # Preserve any existing demo account; seed idempotently without race-condition failures
+            cur = _execute(
+                conn,
+                "SELECT id FROM users WHERE LOWER(email) = LOWER(?)",
+                ("demo@churnguard.ai",),
+                backend=backend,
+            )
+            if not cur.fetchone():
+                demo_hash, demo_salt = hash_password("Admin@123")
+                demo_username = "demo"
+                cur_u = _execute(
+                    conn,
+                    "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
+                    (demo_username,),
+                    backend=backend,
+                )
+                if cur_u.fetchone():
+                    demo_username = "demo_admin"
+                insert_sql = (
+                    """
+                    INSERT INTO users (username, full_name, email, organization, role, password_hash, salt)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT DO NOTHING
+                    """
+                    if backend == "postgresql"
+                    else """
+                    INSERT OR IGNORE INTO users (username, full_name, email, organization, role, password_hash, salt)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """
+                )
+                try:
+                    _execute(
+                        conn,
+                        insert_sql,
+                        (
+                            demo_username,
+                            "Alex Morgan",
+                            "demo@churnguard.ai",
+                            "Global Telecom Enterprise",
+                            "Lead Retention Strategist",
+                            demo_hash,
+                            demo_salt,
+                        ),
+                        backend=backend,
+                    )
+                    conn.commit()
+                except Exception as exc:
+                    if _is_integrity_error(exc):
+                        conn.rollback()
+                    else:
+                        raise
+        finally:
+            conn.close()
 
 
 def is_valid_email(email: str) -> bool:
